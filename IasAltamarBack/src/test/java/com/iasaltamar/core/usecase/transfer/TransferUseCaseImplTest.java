@@ -1,7 +1,7 @@
 package com.iasaltamar.core.usecase.transfer;
 
-import com.iasaltamar.core.domain.errors.IdempotencyConflictException;
-import com.iasaltamar.core.domain.errors.UnauthorizedAccountException;
+import com.iasaltamar.core.domain.errors.BusinessError;
+import com.iasaltamar.core.domain.errors.BusinessException;
 import com.iasaltamar.core.domain.model.Account;
 import com.iasaltamar.core.domain.model.AccountStatus;
 import com.iasaltamar.core.domain.model.AccountType;
@@ -119,7 +119,7 @@ class TransferUseCaseImplTest {
         lockedAccounts(foreignSource, DESTINATION);
 
         StepVerifier.create(useCase.transfer(request))
-                .verifyError(UnauthorizedAccountException.class);
+                .verifyErrorMatches(error -> isBusinessError(error, BusinessError.UNAUTHORIZED_ACCOUNT));
 
         verify(transferGateway, never()).save(any());
     }
@@ -151,7 +151,7 @@ class TransferUseCaseImplTest {
                 .thenReturn(Mono.just(withId(Transfer.applied(otherAmount, NOW))));
 
         StepVerifier.create(useCase.transfer(request))
-                .verifyError(IdempotencyConflictException.class);
+                .verifyErrorMatches(error -> isBusinessError(error, BusinessError.IDEMPOTENCY_CONFLICT));
 
         verify(transferGateway, never()).save(any());
     }
@@ -168,6 +168,10 @@ class TransferUseCaseImplTest {
         verify(transferGateway).save(saved.capture());
         assertThat(saved.getValue().idempotencyKey()).isEqualTo(request.idempotencyKey());
         assertThat(saved.getValue().requestHash()).isEqualTo(request.hash());
+    }
+
+    private static boolean isBusinessError(Throwable error, BusinessError expected) {
+        return error instanceof BusinessException business && business.getError() == expected;
     }
 
     private void lockedAccounts(Account... accounts) {

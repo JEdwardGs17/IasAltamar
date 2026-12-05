@@ -1,7 +1,8 @@
 package com.iasaltamar.adapters.entrypoint.http.transfer;
 
-import com.iasaltamar.adapters.entrypoint.http.ErrorResponse.FieldError;
-import com.iasaltamar.adapters.entrypoint.http.InvalidRequestException;
+import com.iasaltamar.adapters.entrypoint.http.error.ApiError;
+import com.iasaltamar.adapters.entrypoint.http.error.ApiException;
+import com.iasaltamar.adapters.entrypoint.http.error.ErrorResponse.InvalidField;
 import com.iasaltamar.core.domain.constants.TransferConstants;
 import com.iasaltamar.core.domain.model.TransferRequest;
 import org.springframework.stereotype.Component;
@@ -26,34 +27,34 @@ public class TransferInputValidator {
     private static final Pattern CONTROL_CHARACTER = Pattern.compile("\\p{Cc}");
 
     public TransferRequest toTransferRequest(String clientId, String idempotencyKey, TransferDto.Request body) {
-        List<FieldError> errors = new ArrayList<>();
+        List<InvalidField> errors = new ArrayList<>();
         if (idempotencyKey == null || !UUID_FORMAT.matcher(idempotencyKey).matches()) {
-            errors.add(new FieldError(IDEMPOTENCY_KEY, "Debe ser un UUID."));
+            errors.add(new InvalidField(IDEMPOTENCY_KEY, "Debe ser un UUID."));
         }
         if (body == null) {
-            errors.add(new FieldError("cuerpo", "El cuerpo de la solicitud es obligatorio."));
-            throw new InvalidRequestException(errors);
+            errors.add(new InvalidField("cuerpo", "El cuerpo de la solicitud es obligatorio."));
+            throw new ApiException(ApiError.INVALID_DATA, errors);
         }
         validateAccount(TransferDto.SOURCE_ACCOUNT, body.sourceAccount(), errors);
         validateAccount(TransferDto.DESTINATION_ACCOUNT, body.destinationAccount(), errors);
         validateAmount(body.amount(), errors);
         String description = normalizeDescription(body.description(), errors);
         if (!errors.isEmpty()) {
-            throw new InvalidRequestException(errors);
+            throw new ApiException(ApiError.INVALID_DATA, errors);
         }
         return new TransferRequest(clientId, UUID.fromString(idempotencyKey), body.sourceAccount(),
                 body.destinationAccount(), body.amount(), description);
     }
 
-    static void validateAccount(String field, String value, List<FieldError> errors) {
+    private static void validateAccount(String field, String value, List<InvalidField> errors) {
         if (value == null || !ACCOUNT_NUMBER.matcher(value).matches()) {
-            errors.add(new FieldError(field, "Debe tener 10 dígitos."));
+            errors.add(new InvalidField(field, "Debe tener 10 dígitos."));
         }
     }
 
-    private static void validateAmount(Long amount, List<FieldError> errors) {
+    private static void validateAmount(Long amount, List<InvalidField> errors) {
         if (amount == null || amount < TransferConstants.MIN_AMOUNT || amount > TransferConstants.MAX_AMOUNT) {
-            errors.add(new FieldError(TransferDto.AMOUNT, "Debe ser un valor entero entre 1.000 y 3.000.000."));
+            errors.add(new InvalidField(TransferDto.AMOUNT, "Debe ser un valor entero entre 1.000 y 3.000.000."));
         }
     }
 
@@ -61,17 +62,17 @@ public class TransferInputValidator {
      * Control characters are checked before trimming, so a trailing line break is rejected rather than
      * silently removed. A blank description is stored as no description.
      */
-    private static String normalizeDescription(String description, List<FieldError> errors) {
+    private static String normalizeDescription(String description, List<InvalidField> errors) {
         if (description == null) {
             return null;
         }
         if (CONTROL_CHARACTER.matcher(description).find()) {
-            errors.add(new FieldError(TransferDto.DESCRIPTION, "No puede contener caracteres de control."));
+            errors.add(new InvalidField(TransferDto.DESCRIPTION, "No puede contener caracteres de control."));
             return null;
         }
         String trimmed = description.strip();
         if (trimmed.length() > TransferConstants.DESCRIPTION_MAX_LENGTH) {
-            errors.add(new FieldError(TransferDto.DESCRIPTION, "Debe tener máximo 60 caracteres."));
+            errors.add(new InvalidField(TransferDto.DESCRIPTION, "Debe tener máximo 60 caracteres."));
             return null;
         }
         return trimmed.isEmpty() ? null : trimmed;

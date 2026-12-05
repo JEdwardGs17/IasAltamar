@@ -1,5 +1,7 @@
 package com.iasaltamar.adapters.entrypoint.http;
 
+import com.iasaltamar.adapters.entrypoint.http.error.ApiError;
+import com.iasaltamar.adapters.entrypoint.http.error.ApiException;
 import org.springframework.core.MethodParameter;
 import org.springframework.web.reactive.BindingContext;
 import org.springframework.web.reactive.result.method.HandlerMethodArgumentResolver;
@@ -27,7 +29,7 @@ public class AuthenticatedClientArgumentResolver implements HandlerMethodArgumen
                                         ServerWebExchange exchange) {
         String clientId = exchange.getRequest().getHeaders().getFirst(CLIENT_ID_HEADER);
         if (clientId == null || !CLIENT_ID.matcher(clientId).matches()) {
-            return Mono.error(new UnauthenticatedException());
+            return Mono.error(new ApiException(ApiError.UNAUTHENTICATED));
         }
         return Mono.just(new AuthenticatedClient(clientId));
     }

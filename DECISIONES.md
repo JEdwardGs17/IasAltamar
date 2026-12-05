@@ -197,7 +197,7 @@ Inicio: 2026-12-04 21:37 (UTC−5) · Fin de la Parte 1: <pendiente> · Fin: <pe
 - **Decisión:** (b).
 - **Por qué:** El flujo distingue sin ambigüedad lo que se confirma (aplicada o rechazada) de lo que se revierte.
 - **Consecuencias y trade-offs:** El controller traduce un resultado rechazado a 422 con `ApiError.from(reason)`.
-- **Dónde se ve:** `TransferRule`, `TransferUseCaseImpl`, `TransferController`.
+- **Dónde se ve:** `TransferRule`, `BusinessException`, `TransferUseCaseImpl`, `TransferController`.
 
 ### D-21 Bloqueo pesimista de las cuentas del cliente y del destino
 - **Tema:** rendimiento
@@ -235,14 +235,14 @@ Inicio: 2026-12-04 21:37 (UTC−5) · Fin de la Parte 1: <pendiente> · Fin: <pe
 - **Consecuencias y trade-offs:** El cliente recibe un mensaje menos específico ante un error de digitación del destino.
 - **Dónde se ve:** `TransferUseCaseImpl.authorizedSource`, `DestinationAccountAvailableRule`.
 
-### D-25 Catálogo único de errores y 503 reintentable
+### D-25 Una excepción por capa y un catálogo único de errores
 - **Tema:** diseño
-- **Contexto:** Todos los errores deben seguir el formato `{"codigo","mensaje","campos"}`; el cliente reintenta ante 503.
-- **Alternativas consideradas:** (a) Construir cada respuesta de error en su handler: duplicación y riesgo de inconsistencias. (b) Un enum `ApiError` con código, estado HTTP y mensaje, usado por `GlobalExceptionHandler` y el controller.
+- **Contexto:** Todos los errores deben seguir el formato `{"codigo","mensaje","campos"}`; el cliente reintenta ante 503. Una clase de excepción por cada error obliga a crear clase y handler nuevos por cada caso.
+- **Alternativas consideradas:** (a) Una excepción por error (`UnauthorizedAccountException`, `InvalidRequestException`...): tipado fuerte, pero se multiplican clases y handlers. (b) Una excepción por capa tipada por un enum: `BusinessException(BusinessError)` en el núcleo y `ApiException(ApiError, campos)` en el borde HTTP; `ApiError` es el catálogo del contrato (código, estado HTTP, mensaje) y traduce los errores del núcleo con `switch` exhaustivos.
 - **Decisión:** (b). Pool agotado, `lock_timeout` o `statement_timeout` → 503 `SERVICIO_NO_DISPONIBLE` con `Retry-After: 1`; cualquier otro error → 500 sin detalles internos (el detalle queda en el log enmascarado).
-- **Por qué:** Un solo lugar define el contrato de errores; un 503 garantiza que nada se aplicó, así que reintentar con la misma clave es seguro.
+- **Por qué:** Un solo lugar define el contrato de errores; un error nuevo del núcleo no compila hasta tener su código HTTP. El núcleo no conoce HTTP y el adapter no conoce SQL.
 - **Consecuencias y trade-offs:** `campos` siempre está presente (vacío cuando no aplica), para que el cliente no distinga casos.
-- **Dónde se ve:** `ApiError`, `ErrorResponse`, `GlobalExceptionHandler`.
+- **Dónde se ve:** `core/domain/errors`, `adapters/entrypoint/http/error`.
 
 ### D-26 Cliente autenticado resuelto como argumento del controller
 - **Tema:** seguridad
@@ -262,14 +262,14 @@ Inicio: 2026-12-04 21:37 (UTC−5) · Fin de la Parte 1: <pendiente> · Fin: <pe
 - **Consecuencias y trade-offs:** Dos transferencias en el mismo segundo se ordenan por id.
 - **Dónde se ve:** `UseCaseConfig.clock`, `TransferUseCaseImpl`, `MutableClock`.
 
-### D-28 Cabeceras de no almacenamiento y registro de acceso sin cuerpo
+### D-28 Cabeceras de no almacenamiento
 - **Tema:** seguridad
-- **Contexto:** Ningún dato de transferencias debe quedar en el navegador ni en cachés intermedias; los registros no deben tener datos sensibles.
-- **Alternativas consideradas:** (a) Spring Security solo por sus cabeceras: una dependencia grande para tres cabeceras. (b) Un `WebFilter` con `Cache-Control: no-store`, `Pragma: no-cache` y `X-Content-Type-Options: nosniff`, y otro que registra método, ruta, estado y duración, nunca el cuerpo.
-- **Decisión:** (b).
-- **Por qué:** Mínimo necesario con responsabilidades separadas.
+- **Contexto:** Ningún dato de transferencias debe quedar en el navegador ni en cachés intermedias.
+- **Alternativas consideradas:** (a) Spring Security solo por sus cabeceras: una dependencia grande para dos cabeceras. (b) Un `WebFilter` con `Cache-Control: no-store` y `X-Content-Type-Options: nosniff`.
+- **Decisión:** (b). No se agrega un log de acceso propio: Reactor Netty trae uno nativo que se activa por configuración si operación lo requiere, y el conversor de Logback lo enmascararía igual.
+- **Por qué:** Lo mínimo necesario para el requisito, sin código de infraestructura que no se pidió.
 - **Consecuencias y trade-offs:** Con autenticación real se incorporaría Spring Security y sus cabeceras por defecto.
-- **Dónde se ve:** `SecurityHeadersFilter`, `AccessLogFilter`.
+- **Dónde se ve:** `SecurityHeadersFilter`.
 
 ### D-29 Pruebas del servidor: unitarias del núcleo e integración con PostgreSQL real
 - **Tema:** pruebas

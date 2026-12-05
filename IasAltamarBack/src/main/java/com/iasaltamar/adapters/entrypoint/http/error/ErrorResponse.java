@@ -1,4 +1,4 @@
-package com.iasaltamar.adapters.entrypoint.http;
+package com.iasaltamar.adapters.entrypoint.http.error;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -10,10 +10,10 @@ import java.util.List;
 public record ErrorResponse(
         @JsonProperty("codigo") String code,
         @JsonProperty("mensaje") String message,
-        @JsonProperty("campos") List<FieldError> fields
+        @JsonProperty("campos") List<InvalidField> fields
 ) {
 
-    public record FieldError(
+    public record InvalidField(
             @JsonProperty("campo") String field,
             @JsonProperty("mensaje") String message
     ) {

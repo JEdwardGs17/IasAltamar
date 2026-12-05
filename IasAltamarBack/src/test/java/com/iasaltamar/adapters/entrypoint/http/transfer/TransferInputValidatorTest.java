@@ -1,7 +1,8 @@
 package com.iasaltamar.adapters.entrypoint.http.transfer;
 
-import com.iasaltamar.adapters.entrypoint.http.ErrorResponse.FieldError;
-import com.iasaltamar.adapters.entrypoint.http.InvalidRequestException;
+import com.iasaltamar.adapters.entrypoint.http.error.ApiError;
+import com.iasaltamar.adapters.entrypoint.http.error.ApiException;
+import com.iasaltamar.adapters.entrypoint.http.error.ErrorResponse.InvalidField;
 import com.iasaltamar.core.domain.model.TransferRequest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,10 +30,10 @@ class TransferInputValidatorTest {
 
     @Test
     void reportsEveryInvalidFieldAtOnce() {
-        InvalidRequestException error = invalid(null,
+        ApiException error = invalid(null,
                 new TransferDto.Request("45700188", "abcdefghij", 999L, "x".repeat(61)));
 
-        assertThat(error.getFields()).extracting(FieldError::field)
+        assertThat(error.getFields()).extracting(InvalidField::field)
                 .containsExactly("Idempotency-Key", "cuentaOrigen", "cuentaDestino", "monto", "descripcion");
     }
 
@@ -40,7 +41,7 @@ class TransferInputValidatorTest {
     @ValueSource(longs = {999, 3_000_001, 0, -1_000})
     void rejectsAmountsOutsideTheTransferRange(long amount) {
         assertThat(invalid(KEY, body(amount, null)).getFields())
-                .extracting(FieldError::field).containsExactly("monto");
+                .extracting(InvalidField::field).containsExactly("monto");
     }
 
     @ParameterizedTest
@@ -53,7 +54,7 @@ class TransferInputValidatorTest {
     @ValueSource(strings = {"Arriendo\ndiciembre", "Arriendo\u0000", "\tArriendo", "Arriendo\u0085"})
     void rejectsDescriptionsWithControlCharacters(String description) {
         assertThat(invalid(KEY, body(250_000, description)).getFields())
-                .extracting(FieldError::field).containsExactly("descripcion");
+                .extracting(InvalidField::field).containsExactly("descripcion");
     }
 
     @Test
@@ -73,17 +74,19 @@ class TransferInputValidatorTest {
     @ValueSource(strings = {"not-a-uuid", "1-1-1-1-1", ""})
     void requiresAnIdempotencyKeyInUuidFormat(String key) {
         assertThat(invalid(key, body(250_000, null)).getFields())
-                .extracting(FieldError::field).containsExactly("Idempotency-Key");
+                .extracting(InvalidField::field).containsExactly("Idempotency-Key");
     }
 
     @Test
     void requiresABody() {
-        assertThat(invalid(KEY, null).getFields()).extracting(FieldError::field).containsExactly("cuerpo");
+        assertThat(invalid(KEY, null).getFields()).extracting(InvalidField::field).containsExactly("cuerpo");
     }
 
-    private InvalidRequestException invalid(String key, TransferDto.Request body) {
-        return catchThrowableOfType(InvalidRequestException.class,
+    private ApiException invalid(String key, TransferDto.Request body) {
+        ApiException error = catchThrowableOfType(ApiException.class,
                 () -> validator.toTransferRequest("C-1001", key, body));
+        assertThat(error.getError()).isEqualTo(ApiError.INVALID_DATA);
+        return error;
     }
 
     private static TransferDto.Request body(long amount, String description) {

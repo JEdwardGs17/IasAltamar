@@ -17,7 +17,6 @@ public class SecurityHeadersFilter implements WebFilter {
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         HttpHeaders headers = exchange.getResponse().getHeaders();
         headers.set(HttpHeaders.CACHE_CONTROL, "no-store");
-        headers.set(HttpHeaders.PRAGMA, "no-cache");
         headers.set("X-Content-Type-Options", "nosniff");
         return chain.filter(exchange);
     }

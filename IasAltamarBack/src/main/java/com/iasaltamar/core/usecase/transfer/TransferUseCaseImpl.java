@@ -2,8 +2,8 @@ package com.iasaltamar.core.usecase.transfer;
 
 import com.iasaltamar.core.domain.dto.TransferResult;
 import com.iasaltamar.core.domain.dto.TransferView;
-import com.iasaltamar.core.domain.errors.IdempotencyConflictException;
-import com.iasaltamar.core.domain.errors.UnauthorizedAccountException;
+import com.iasaltamar.core.domain.errors.BusinessError;
+import com.iasaltamar.core.domain.errors.BusinessException;
 import com.iasaltamar.core.domain.model.Account;
 import com.iasaltamar.core.domain.model.OperatingDay;
 import com.iasaltamar.core.domain.model.Transfer;
@@ -59,7 +59,7 @@ public class TransferUseCaseImpl implements TransferUseCase {
     private static Account authorizedSource(TransferRequest request, Map<String, Account> accounts) {
         Account source = accounts.get(request.sourceAccount());
         if (source == null || !source.belongsTo(request.clientId())) {
-            throw new UnauthorizedAccountException();
+            throw new BusinessException(BusinessError.UNAUTHORIZED_ACCOUNT);
         }
         return source;
     }
@@ -68,7 +68,7 @@ public class TransferUseCaseImpl implements TransferUseCase {
         return transferGateway.findByIdempotencyKey(request.clientId(), request.idempotencyKey())
                 .map(original -> {
                     if (!original.isSameIntentionAs(request)) {
-                        throw new IdempotencyConflictException();
+                        throw new BusinessException(BusinessError.IDEMPOTENCY_CONFLICT);
                     }
                     return TransferResult.replayed(TransferView.of(original, ownDestination));
                 });

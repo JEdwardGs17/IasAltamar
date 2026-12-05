@@ -1,7 +1,7 @@
 package com.iasaltamar.adapters.entrypoint.http.transfer;
 
-import com.iasaltamar.adapters.entrypoint.http.ApiError;
 import com.iasaltamar.adapters.entrypoint.http.AuthenticatedClient;
+import com.iasaltamar.adapters.entrypoint.http.error.ApiError;
 import com.iasaltamar.core.domain.dto.TransferResult;
 import com.iasaltamar.core.domain.dto.TransferView;
 import com.iasaltamar.core.ports.input.TransferUseCase;
@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/v1/transferencias")
@@ -40,7 +42,8 @@ public class TransferController {
     private static ResponseEntity<?> toResponse(TransferResult result) {
         TransferView transfer = result.transfer();
         if (!transfer.isApplied()) {
-            return ApiError.from(transfer.rejectionReason()).toResponse();
+            ApiError rejection = ApiError.from(transfer.rejectionReason());
+            return ResponseEntity.status(rejection.status()).body(rejection.body(List.of()));
         }
         return ResponseEntity.status(result.replayed() ? HttpStatus.OK : HttpStatus.CREATED)
                 .body(TransferDto.Response.fromDomain(transfer));

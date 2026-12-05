@@ -1,13 +1,15 @@
-package com.iasaltamar.adapters.entrypoint.http;
+package com.iasaltamar.adapters.entrypoint.http.error;
 
+import com.iasaltamar.core.domain.errors.BusinessError;
 import com.iasaltamar.core.domain.model.RejectionReason;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 
 import java.util.List;
 
 /**
- * Error codes of the API contract with their HTTP status and the message shown to the customer.
+ * Error catalog of the API contract: code, HTTP status and the message shown to the customer.
+ * Core errors are translated here with exhaustive switches, so a new core error does not compile
+ * until it has a contract code.
  */
 public enum ApiError {
 
@@ -42,6 +44,13 @@ public enum ApiError {
         this.message = message;
     }
 
+    public static ApiError from(BusinessError error) {
+        return switch (error) {
+            case UNAUTHORIZED_ACCOUNT -> UNAUTHORIZED_ACCOUNT;
+            case IDEMPOTENCY_CONFLICT -> IDEMPOTENCY_CONFLICT;
+        };
+    }
+
     public static ApiError from(RejectionReason reason) {
         return switch (reason) {
             case SAME_ACCOUNT -> SAME_ACCOUNT;
@@ -52,16 +61,11 @@ public enum ApiError {
         };
     }
 
-    public ResponseEntity<ErrorResponse> toResponse() {
-        return toResponse(List.of());
+    public HttpStatus status() {
+        return status;
     }
 
-    public ResponseEntity<ErrorResponse> toResponse(List<ErrorResponse.FieldError> fields) {
-        return toResponse(status, fields);
-    }
-
-    /** Same code and message with another status, for framework errors such as 405 or 415. */
-    public ResponseEntity<ErrorResponse> toResponse(HttpStatus overriddenStatus, List<ErrorResponse.FieldError> fields) {
-        return ResponseEntity.status(overriddenStatus).body(new ErrorResponse(code, message, fields));
+    public ErrorResponse body(List<ErrorResponse.InvalidField> fields) {
+        return new ErrorResponse(code, message, fields);
     }
 }
