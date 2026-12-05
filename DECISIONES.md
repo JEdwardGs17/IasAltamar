@@ -10,6 +10,12 @@ Inicio: 2026-12-04 21:37 (UTC−5) · Fin de la Parte 1: <pendiente> · Fin: <pe
 | S-04 | Los saldos de 4.1 son saldos actuales y no se recalculan desde el histórico. | La tabla los entrega como el estado de las cuentas. | Un proceso de conciliación recalcularía los saldos desde el histórico. |
 | S-05 | Las transferencias semilla no tienen `Idempotency-Key`. | Se crearon antes del módulo nuevo. | Ninguno: el índice único ignora las claves nulas. |
 | S-06 | Las 400.000 transferencias sintéticas son del cliente E-9001, rotan entre las demás cuentas activas, ~2 % son rechazadas, terminan antes del día colombiano actual y no modifican saldos. | Modelan histórico para medir rendimiento; tocar saldos o el límite de hoy distorsionaría las pruebas funcionales. | Se ajusta `generate-volume.sql`; la API no se afecta. |
+| S-07 | Una cuenta de origen propia pero BLOQUEADA responde 422 `CUENTA_ORIGEN_NO_DISPONIBLE`. | El enunciado exige que ambas cuentas estén disponibles, pero el contrato solo lista el código del destino. Reusar `CUENTA_DESTINO_NO_DISPONIBLE` confundiría al cliente y un 403 diría que la cuenta no es suya. | Se mapearía a otro código en `ApiError`; la regla no cambia. |
+| S-08 | Sin `X-Cliente-Id` o con formato inválido (`[A-Z]-dígitos`) se responde 401 `NO_AUTENTICADO`. | El contrato no define este caso; sin cliente autenticado no se puede autorizar nada. | Con un proveedor de identidad real, el 401 lo emitiría el filtro de autenticación. |
+| S-09 | `descripcion`: se rechaza si contiene caracteres de control Unicode (`\p{Cc}`, incluidos `\n` y `\t`), se recortan los espacios de los extremos y una descripción vacía equivale a no enviarla. El máximo de 60 se cuenta en unidades UTF-16, igual que `maxlength` del navegador. | Coherencia exacta de la validación entre cliente y servidor. | Se ajusta el validador de ambas capas. |
+| S-10 | Repetir una intención que fue rechazada devuelve el mismo 422, no un 200. | El contrato dice "la misma respuesta original"; la respuesta original de un rechazo es el 422. | Se respondería 200 con el comprobante rechazado. |
+| S-11 | Las transferencias entre cuentas propias cuentan para el límite diario. | El glosario suma "las transferencias aplicadas desde todas sus cuentas", sin excepción. | Se excluirían en la consulta de `sumAppliedAmount`. |
+| S-12 | Los campos JSON desconocidos se ignoran y no forman parte de la huella de idempotencia. | Compatibilidad hacia adelante con clientes más nuevos. | Se activaría `FAIL_ON_UNKNOWN_PROPERTIES`. |
 
 ## Decisiones
 
@@ -156,6 +162,123 @@ Inicio: 2026-12-04 21:37 (UTC−5) · Fin de la Parte 1: <pendiente> · Fin: <pe
 - **Por qué:** Carga 400.000 filas en ~10 s y produce los mismos datos en cualquier equipo, así las mediciones son comparables.
 - **Consecuencias y trade-offs:** Se salta las reglas de negocio, lo cual es intencional para datos históricos.
 - **Dónde se ve:** `IasAltamarBack/scripts/generate-volume.sql`, `generate-volume.sh`.
+
+### D-17 Orden de evaluación de una transferencia
+- **Tema:** diseño
+- **Contexto:** Una solicitud puede fallar por varias causas a la vez; el código devuelto debe ser predecible.
+- **Alternativas consideradas:** (a) Evaluar idempotencia primero: un reintento respondería aunque la cuenta ya no fuera del cliente. (b) Autenticación → formato → bloqueo → autorización → idempotencia → reglas.
+- **Decisión:** (b): 401 → 400 → 403 → 200/409 (intención conocida) → 422 (primera regla violada) → 201.
+- **Por qué:** Nada se evalúa sin cliente ni con datos mal formados; la idempotencia se consulta con las cuentas ya bloqueadas, así que un reintento concurrente espera al original y encuentra su clave.
+- **Consecuencias y trade-offs:** Un 403 no se guarda ni consume la clave: un reintento vuelve a responder 403.
+- **Dónde se ve:** `TransferController`, `TransferUseCaseImpl`.
+
+### D-18 Validación de entrada explícita en el adapter HTTP y Jackson estricto
+- **Tema:** diseño
+- **Contexto:** El 400 debe listar todos los campos inválidos, incluido el encabezado `Idempotency-Key`, con los nombres JSON del contrato.
+- **Alternativas consideradas:** (a) Bean Validation con `@Valid`: declarativo, pero valida el encabezado por separado (no se listan todos los errores juntos) y reporta los nombres Java (`sourceAccount`), no los del contrato. (b) Un `TransferInputValidator` explícito que valida encabezado y cuerpo juntos y produce el `TransferRequest` del dominio.
+- **Decisión:** (b), más Jackson sin coerción de escalares ni decimales como enteros (`"monto": 2500.5` o `"monto": "2500"` son 400).
+- **Por qué:** Un solo lugar con las reglas de formato, con los mismos mensajes que usará el cliente web; el dominio solo recibe solicitudes válidas.
+- **Consecuencias y trade-offs:** Unas 40 líneas de validación a mano en lugar de anotaciones; se elimina la dependencia de `spring-boot-starter-validation`.
+- **Dónde se ve:** `TransferInputValidator`, `application.yml` (`spring.jackson`).
+
+### D-19 Reglas de negocio con Strategy y Composite ordenado
+- **Tema:** patrón
+- **Contexto:** Cinco reglas (misma cuenta, origen disponible, destino disponible, saldo, límite diario) cuyo orden decide el código de rechazo, y que crecerán (por ejemplo, horarios o listas restrictivas).
+- **Alternativas consideradas:** (a) Una cadena de `if` en el caso de uso: rápida de escribir, pero cada regla nueva modifica el caso de uso. (b) Una interfaz `TransferRule` por regla (Strategy) y `TransferRules` que las evalúa en orden y devuelve la primera violación (Composite).
+- **Decisión:** (b).
+- **Por qué:** Responsabilidad única por regla, cada una con su prueba; agregar una regla no modifica el caso de uso (abierto/cerrado).
+- **Consecuencias y trade-offs:** Cinco clases pequeñas; el orden vive en un único lugar (`TransferRules.standard()`).
+- **Dónde se ve:** `core/domain/rule`.
+
+### D-20 Un rechazo de negocio es un resultado, no una excepción
+- **Tema:** diseño
+- **Contexto:** Un 422 se guarda como transferencia `REJECTED` y su transacción debe confirmarse; un 403 o un 409 no deben guardar nada.
+- **Alternativas consideradas:** (a) Excepciones para todo: la transacción se revertiría y el rechazo se perdería. (b) Las reglas devuelven `Optional<RejectionReason>`; solo los errores que deben revertir (403, 409) son excepciones.
+- **Decisión:** (b).
+- **Por qué:** El flujo distingue sin ambigüedad lo que se confirma (aplicada o rechazada) de lo que se revierte.
+- **Consecuencias y trade-offs:** El controller traduce un resultado rechazado a 422 con `ApiError.from(reason)`.
+- **Dónde se ve:** `TransferRule`, `TransferUseCaseImpl`, `TransferController`.
+
+### D-21 Bloqueo pesimista de las cuentas del cliente y del destino
+- **Tema:** rendimiento
+- **Contexto:** Un mismo cliente puede transferir a la vez desde la app y el portal, incluso desde cuentas distintas; ni el saldo ni el límite diario (que suma todas sus cuentas) pueden violarse.
+- **Alternativas consideradas:** (a) Bloqueo optimista con columna de versión: con contención obliga a reintentos y no cubre el límite diario entre cuentas distintas. (b) `UPDATE ... SET balance = balance - x WHERE balance >= x`: protege el saldo, no el límite diario. (c) Aislamiento `SERIALIZABLE`: correcto, pero exige reintentar fallos de serialización. (d) `pg_advisory_xact_lock` por cliente: efectivo, pero es una función propia de PostgreSQL fuera del modelo de datos. (e) `SELECT ... FOR UPDATE` de todas las cuentas del cliente más la de destino, ordenadas por número, en `READ COMMITTED`.
+- **Decisión:** (e), con `lock_timeout` de 3 s.
+- **Por qué:** Serializa justo lo que comparte estado (las cuentas del cliente y el destino) con SQL estándar; el orden fijo evita deadlocks entre transferencias cruzadas; probado con 16 solicitudes concurrentes desde las dos cuentas de C-1001: exactamente 5M aplicados.
+- **Consecuencias y trade-offs:** Las transferencias de un mismo cliente se procesan una a la vez (aceptable para un cliente); un bloqueo que no se obtiene en 3 s responde 503 reintentable.
+- **Dónde se ve:** `AccountRepository.lockForTransfer`, `TransactionAdapter`, `application.yml`.
+
+### D-22 Idempotencia: consulta bajo bloqueo, huella del cuerpo y alcance por cliente
+- **Tema:** patrón
+- **Contexto:** Complementa D-12: cómo se decide entre aplicar, repetir (200) o rechazar por conflicto (409).
+- **Alternativas consideradas:** (a) Consultar la clave antes del bloqueo: dos reintentos simultáneos la verían ausente y uno fallaría contra el índice único. (b) Consultarla después del bloqueo, comparando el SHA-256 del contenido de negocio.
+- **Decisión:** (b). Misma clave y misma huella → resultado original (201 se repite como 200; un 422 se repite como 422). Misma clave y otra huella → 409. La clave es única por cliente.
+- **Por qué:** El bloqueo hace que el reintento espere al original y encuentre la clave confirmada; el índice único sigue siendo la última garantía. Probado con 10 reintentos simultáneos: un 201, nueve 200, una sola transferencia.
+- **Consecuencias y trade-offs:** La huella ignora campos desconocidos y normaliza la descripción (S-09, S-12).
+- **Dónde se ve:** `TransferUseCaseImpl.findOriginalOutcome`, `TransferRequest.hash`.
+
+### D-23 Enmascaramiento en el núcleo y en los registros
+- **Tema:** seguridad
+- **Contexto:** El número completo de una cuenta de tercero no puede salir del servidor ni quedar en registros.
+- **Alternativas consideradas:** (a) Enmascarar en el controller o con un serializador Jackson: un endpoint nuevo podría olvidarlo. (b) Construir la salida solo mediante `TransferView.of(transfer, destinoPropio)`, que enmascara en el núcleo, y un conversor de Logback que enmascara cualquier secuencia de 10 dígitos.
+- **Decisión:** (b). Las cuentas propias se muestran completas (el glosario solo enmascara las de terceros).
+- **Por qué:** Defensa en profundidad: ningún adapter recibe el número de tercero sin enmascarar, y aunque un log incluya un número, sale enmascarado.
+- **Consecuencias y trade-offs:** El conversor también enmascara otros números de 10 dígitos (por ejemplo, epoch en segundos); es aceptable en registros.
+- **Dónde se ve:** `TransferView`, `AccountNumberMaskingConverter`, `logback-spring.xml`.
+
+### D-24 Sin enumeración de cuentas
+- **Tema:** seguridad
+- **Contexto:** Las respuestas no deben permitir descubrir qué números de cuenta existen.
+- **Alternativas consideradas:** (a) 404 para cuentas inexistentes: revela existencia. (b) Origen inexistente → 403 igual que una cuenta ajena; destino inexistente → 422 `CUENTA_DESTINO_NO_DISPONIBLE` igual que una bloqueada.
+- **Decisión:** (b).
+- **Por qué:** Las respuestas son indistinguibles entre "no existe" y "no disponible/no autorizada".
+- **Consecuencias y trade-offs:** El cliente recibe un mensaje menos específico ante un error de digitación del destino.
+- **Dónde se ve:** `TransferUseCaseImpl.authorizedSource`, `DestinationAccountAvailableRule`.
+
+### D-25 Catálogo único de errores y 503 reintentable
+- **Tema:** diseño
+- **Contexto:** Todos los errores deben seguir el formato `{"codigo","mensaje","campos"}`; el cliente reintenta ante 503.
+- **Alternativas consideradas:** (a) Construir cada respuesta de error en su handler: duplicación y riesgo de inconsistencias. (b) Un enum `ApiError` con código, estado HTTP y mensaje, usado por `GlobalExceptionHandler` y el controller.
+- **Decisión:** (b). Pool agotado, `lock_timeout` o `statement_timeout` → 503 `SERVICIO_NO_DISPONIBLE` con `Retry-After: 1`; cualquier otro error → 500 sin detalles internos (el detalle queda en el log enmascarado).
+- **Por qué:** Un solo lugar define el contrato de errores; un 503 garantiza que nada se aplicó, así que reintentar con la misma clave es seguro.
+- **Consecuencias y trade-offs:** `campos` siempre está presente (vacío cuando no aplica), para que el cliente no distinga casos.
+- **Dónde se ve:** `ApiError`, `ErrorResponse`, `GlobalExceptionHandler`.
+
+### D-26 Cliente autenticado resuelto como argumento del controller
+- **Tema:** seguridad
+- **Contexto:** Todas las llamadas requieren `X-Cliente-Id` (sesión simulada) y la autorización sobre cuentas es obligatoria.
+- **Alternativas consideradas:** (a) `@RequestHeader` en cada método: se repite la validación. (b) Un `WebFilter`: sus errores no pasan por el `@RestControllerAdvice` y habría que duplicar el formato de error. (c) Un `HandlerMethodArgumentResolver` de `AuthenticatedClient`.
+- **Decisión:** (c).
+- **Por qué:** Declarar el parámetro hace obligatoria la autenticación del endpoint, y el 401 usa el mismo formato de error.
+- **Consecuencias y trade-offs:** Al integrar un proveedor real solo cambia el resolver (leería el token en lugar del encabezado).
+- **Dónde se ve:** `AuthenticatedClientArgumentResolver`, `WebConfig`.
+
+### D-27 Reloj inyectable y fechas en segundos UTC
+- **Tema:** diseño
+- **Contexto:** El límite diario depende del día colombiano y debe probarse en sus bordes; el contrato muestra `creadaEn` como `2026-12-03T15:04:05Z`.
+- **Alternativas consideradas:** (a) `Instant.now()` directo: imposible probar la medianoche colombiana. (b) `java.time.Clock` inyectado en el caso de uso.
+- **Decisión:** (b), con `creadaEn` truncado a segundos.
+- **Por qué:** Las pruebas fijan el instante exacto (por ejemplo, 23:00 y 00:30 hora Colombia) y la respuesta coincide con el formato del contrato.
+- **Consecuencias y trade-offs:** Dos transferencias en el mismo segundo se ordenan por id.
+- **Dónde se ve:** `UseCaseConfig.clock`, `TransferUseCaseImpl`, `MutableClock`.
+
+### D-28 Cabeceras de no almacenamiento y registro de acceso sin cuerpo
+- **Tema:** seguridad
+- **Contexto:** Ningún dato de transferencias debe quedar en el navegador ni en cachés intermedias; los registros no deben tener datos sensibles.
+- **Alternativas consideradas:** (a) Spring Security solo por sus cabeceras: una dependencia grande para tres cabeceras. (b) Un `WebFilter` con `Cache-Control: no-store`, `Pragma: no-cache` y `X-Content-Type-Options: nosniff`, y otro que registra método, ruta, estado y duración, nunca el cuerpo.
+- **Decisión:** (b).
+- **Por qué:** Mínimo necesario con responsabilidades separadas.
+- **Consecuencias y trade-offs:** Con autenticación real se incorporaría Spring Security y sus cabeceras por defecto.
+- **Dónde se ve:** `SecurityHeadersFilter`, `AccessLogFilter`.
+
+### D-29 Pruebas del servidor: unitarias del núcleo e integración con PostgreSQL real
+- **Tema:** pruebas
+- **Contexto:** Hay que demostrar reglas, idempotencia y concurrencia, que dependen del motor de base de datos.
+- **Alternativas consideradas:** (a) Solo pruebas con mocks: rápidas, pero no prueban bloqueos ni el índice único. (b) H2: dialecto y bloqueos distintos. (c) Unitarias para dominio, reglas, caso de uso y validador, más integración HTTP de punta a punta con Testcontainers (PostgreSQL 16), reiniciando la base con Flyway antes de cada prueba y fijando el reloj.
+- **Decisión:** (c).
+- **Por qué:** Cada regla del contrato tiene una prueba que la demuestra contra el motor real, incluidas 10 solicitudes concurrentes con la misma clave y 16 concurrentes desde dos cuentas.
+- **Consecuencias y trade-offs:** Las pruebas requieren Docker; la suite completa tarda unos segundos más.
+- **Dónde se ve:** `IasAltamarBack/src/test`.
 
 ## Lo que dejé fuera y por qué
 
