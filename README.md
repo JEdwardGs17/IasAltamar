@@ -30,6 +30,15 @@ The schema and the initial data of the assignment are loaded by Flyway when the 
 
 Stop with `docker compose down` (add `-v` to delete the data).
 
+## Synthetic volume (400,000 transfers)
+
+For the performance measurement, load 400,000 transfers of account `8800004417` spread over 13 months
+(the API must have started once, so the schema exists):
+
+```bash
+IasAltamarBack/scripts/generate-volume.sh   # about 10 s; re-runnable
+```
+
 ## Local development
 
 ```bash
