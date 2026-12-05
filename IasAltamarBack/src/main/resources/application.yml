@@ -1,0 +1,36 @@
+spring:
+  application:
+    name: IasAltamarBack
+  flyway:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5434}/${DB_NAME:altamar}
+    user: ${DB_USER:altamar}
+    password: ${DB_PASSWORD:altamar}
+  jackson:
+    time-zone: UTC
+    serialization:
+      write-dates-as-timestamps: false
+    deserialization:
+      # "monto": 250000.5 or "250000" are invalid: the amount must be a JSON integer.
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
+
+server:
+  port: ${SERVER_PORT:8081}
+
+altamar:
+  database:
+    host: ${DB_HOST:localhost}
+    port: ${DB_PORT:5434}
+    name: ${DB_NAME:altamar}
+    username: ${DB_USER:altamar}
+    password: ${DB_PASSWORD:altamar}
+    write-pool:
+      max-size: 20
+      max-acquire-time: 2s
+      statement-timeout: 5s
+      lock-timeout: 3s
+    read-pool:
+      max-size: 20
+      max-acquire-time: 1s
+      statement-timeout: 2s
