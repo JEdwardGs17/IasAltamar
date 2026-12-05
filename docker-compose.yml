@@ -1,0 +1,45 @@
+# Whole vertical slice with one command: docker compose up --build -d
+#   Web: http://localhost:4201   API: http://localhost:8081   PostgreSQL: localhost:5434
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ias_altamar_postgres
+    ports:
+      - "5434:5432"
+    environment:
+      POSTGRES_DB: altamar
+      POSTGRES_USER: altamar
+      POSTGRES_PASSWORD: altamar
+      TZ: UTC
+      PGTZ: UTC
+    volumes:
+      - ias_altamar_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U altamar -d altamar"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./IasAltamarBack
+    container_name: ias_altamar_backend
+    ports:
+      - "8081:8081"
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      TZ: UTC
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build: ./IasAltamarFront
+    container_name: ias_altamar_frontend
+    ports:
+      - "4201:80"
+    depends_on:
+      - backend
+
+volumes:
+  ias_altamar_data:
