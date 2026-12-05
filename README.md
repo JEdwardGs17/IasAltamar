@@ -1,49 +1,49 @@
 # IasAltamar
 
-Vertical slice of the **"Transferir a cuentas Altamar"** module of Banco Altamar: a reactive API
-with its persistence (`IasAltamarBack`) and the single-page screen that consumes it (`IasAltamarFront`).
+Corte vertical del módulo **«Transferir a cuentas Altamar»** de Banco Altamar: una API reactiva con su
+persistencia (`IasAltamarBack`) y la pantalla de una sola página que la consume (`IasAltamarFront`).
 
-| Folder | Content |
+| Carpeta | Contenido |
 |---|---|
 | `IasAltamarBack` | Java 17 · Spring Boot 3.5 · WebFlux · R2DBC · PostgreSQL 16 · Flyway · Gradle |
 | `IasAltamarFront` | Angular 21 · TypeScript · Vitest |
-| `DECISIONES.md` | Decision log |
+| `DECISIONES.md` | Registro de decisiones |
 
-## Requirements
+## Requisitos
 
-- Docker (with Docker Compose v2)
-- To develop without containers: JDK 17+ and Node.js 20.19+ (Gradle is not needed: the wrapper downloads it)
+- Docker (con Docker Compose v2)
+- Para desarrollar sin contenedores: JDK 17+ y Node.js 20.19+ (no hace falta instalar Gradle: el wrapper lo descarga)
 
-## Run everything with one command
+## Levantar todo con un solo comando
 
 ```bash
 docker compose up --build -d
 ```
 
-| Service | URL |
+| Servicio | URL |
 |---|---|
 | Web | http://localhost:4201 |
 | API | http://localhost:8081/v1/transferencias |
-| PostgreSQL | `localhost:5434`, database/user/password `altamar` |
+| PostgreSQL | `localhost:5434`, base/usuario/contraseña `altamar` |
 
-The schema and the initial data of the assignment are loaded by Flyway when the API starts.
+Flyway carga el esquema y los datos iniciales del enunciado cuando arranca la API.
 
-Stop with `docker compose down` (add `-v` to delete the data).
+Para detener: `docker compose down` (agrega `-v` para borrar los datos).
 
-## Synthetic volume (400,000 transfers)
+## Volumen sintético (400.000 transferencias)
 
-For the performance measurement, load 400,000 transfers of account `8800004417` spread over 13 months
-(the API must have started once, so the schema exists):
+Para la medición de rendimiento, carga 400.000 transferencias de la cuenta `8800004417` repartidas en 13 meses
+(la API debe haber arrancado al menos una vez para que exista el esquema):
 
 ```bash
-IasAltamarBack/scripts/generate-volume.sh   # about 10 s; re-runnable
+IasAltamarBack/scripts/generate-volume.sh   # ~10 s; se puede re-ejecutar
 ```
 
-## Local development
+## Desarrollo local
 
 ```bash
-docker compose up -d postgres          # database only
+docker compose up -d postgres              # solo la base de datos
 
-cd IasAltamarBack && ./gradlew bootRun # API on :8081
-cd IasAltamarFront && npm ci && npm start  # web on :4201, proxies /v1 to the API
+cd IasAltamarBack && ./gradlew bootRun     # API en :8081
+cd IasAltamarFront && npm ci && npm start  # web en :4201, redirige /v1 a la API
 ```
